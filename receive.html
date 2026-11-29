@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob: https://0.peerjs.com wss://0.peerjs.com http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*; worker-src 'self' blob:; object-src 'none'; base-uri 'self'">
 <title>PhoneCam 받는 화면</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -65,19 +66,22 @@
   const obsMode = q.get('obs') === '1';
   if (obsMode) { document.body.classList.add('obs'); $('obswait').classList.remove('hidden'); }
 
-  // 방 코드: 주소에 있으면 그대로, 없으면 지난번 코드 또는 새 코드. 주소에 고정해서 OBS 주소가 바뀌지 않게 한다.
+  // 방 코드: #해시 → 기존 ?room= (하위 호환) → 저장값 → 새 코드 순서. 주소 해시에 고정해 서버 로그·Referer에 남지 않게 한다.
   const okLen = (c) => (c && c.length >= 10 ? c : '');
-  let code = okLen(PHONECAM.cleanCode(q.get('room'))) || okLen(PHONECAM.cleanCode(PHONECAM.store('phonecam.room'))) || PHONECAM.newCode();
+  let code = okLen(PHONECAM.cleanCode(location.hash.slice(1))) || okLen(PHONECAM.cleanCode(q.get('room'))) || okLen(PHONECAM.cleanCode(PHONECAM.store('phonecam.room'))) || PHONECAM.newCode();
   PHONECAM.store('phonecam.room', code);
-  if (q.get('room') !== code) {
-    q.set('room', code);
-    history.replaceState(null, '', location.pathname + '?' + q.toString());
+  if (q.has('room') || location.hash.slice(1) !== code) {
+    q.delete('room');
+    const qs = q.toString();
+    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + '#' + code);
   }
 
   const sendUrl = PHONECAM.carryParams(new URL('send.html', location.href).toString()).split('#')[0] + '#' + code;
   $('code').textContent = code.match(/.{1,4}/g).join(' ');
   const obsUrl = new URL(location.href);
+  obsUrl.searchParams.delete('room');
   obsUrl.searchParams.set('obs', '1');
+  obsUrl.hash = code;
   $('obsurl').value = obsUrl.toString();
 
   const qr = qrcode(0, 'M');
@@ -95,7 +99,8 @@
     e.preventDefault();
     PHONECAM.store('phonecam.room', '');
     q.delete('room');
-    location.search = q.toString();
+    const qs = q.toString();
+    location.href = location.pathname + (qs ? '?' + qs : '');
   };
   // 영상·효과 화면을 창 크기에 맞춰 직접 배치한다.
   // (OBS 안의 브라우저는 영상 해상도가 바뀌어도 화면 맞춤을 다시 하지 않는 경우가 있어 CSS에만 맡기지 않는다)

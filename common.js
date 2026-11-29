@@ -68,9 +68,9 @@ const PHONECAM = (() => {
     return opts;
   }
 
-  // 집 안(사설) 주소인지. 주소가 가려진 경우(.local 이름, 빈 값)는 판단 불가로 보고 통과시킨다.
+  // 집 안(사설) 주소인지. mDNS(.local)와 사설 IP 대역만 허용하고, 빈 주소 등 확인 불가 값은 차단한다.
   function isPrivateAddress(addr) {
-    if (!addr) return true;
+    if (!addr) return false;
     const a = String(addr).toLowerCase().replace(/^\[|\]$/g, '');
     if (a.endsWith('.local')) return true;
     const v4 = a.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
@@ -83,7 +83,7 @@ const PHONECAM = (() => {
   }
 
   // 실제로 연결된 경로를 확인한다: 바깥 경유(srflx·relay)이거나 공인 주소면 집 안 연결이 아니다.
-  async function connectionPath(pc, tries = 4) {
+  async function connectionPath(pc, tries = 6) {
     // 연결 직후에는 경로 정보가 아직 없을 수 있어 몇 번 다시 본다
     for (let i = 0; i < tries; i++) {
       const r = await readPath(pc);
@@ -99,7 +99,7 @@ const PHONECAM = (() => {
       if (r.type === 'transport' && r.selectedCandidatePairId) pair = stats.get(r.selectedCandidatePairId);
     });
     if (!pair) stats.forEach((r) => { if (r.type === 'candidate-pair' && (r.selected || r.nominated) && r.state === 'succeeded') pair = pair || r; });
-    if (!pair) return { known: false, local: true };
+    if (!pair) return { known: false, local: false };
     const lc = stats.get(pair.localCandidateId) || {};
     const rc = stats.get(pair.remoteCandidateId) || {};
     const bad = (c) => c.candidateType === 'srflx' || c.candidateType === 'relay' || !isPrivateAddress(c.address || c.ip);

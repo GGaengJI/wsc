@@ -113,23 +113,63 @@ const PHONECAM_FX = (() => {
     update();
   }
 
+  function openPhotoDb() {
+    return new Promise((res, rej) => {
+      if (!window.indexedDB) return rej(new Error('no indexedDB'));
+      const req = indexedDB.open('phonecam-fx', 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('kv')) req.result.createObjectStore('kv');
+      };
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  }
+
+  async function savePhotoBlob(blob) {
+    const db = await openPhotoDb();
+    return new Promise((res, rej) => {
+      const tx = db.transaction('kv', 'readwrite');
+      tx.objectStore('kv').put(blob, 'fxphoto');
+      tx.oncomplete = () => { db.close(); res(); };
+      tx.onerror = () => { db.close(); rej(tx.error); };
+    });
+  }
+
+  async function loadPhotoBlob() {
+    const db = await openPhotoDb();
+    return new Promise((res, rej) => {
+      const tx = db.transaction('kv', 'readonly');
+      const req = tx.objectStore('kv').get('fxphoto');
+      req.onsuccess = () => { db.close(); res(req.result || null); };
+      req.onerror = () => { db.close(); rej(req.error); };
+    });
+  }
+
   async function setPhoto(blob) {
     try {
       const old = photo;
       photo = await createImageBitmap(blob);
       if (old && old.close) old.close();
-      try { localStorage.setItem('phonecam.fxphoto', await blobToDataUrl(blob)); } catch (e) {}
+      try {
+        await savePhotoBlob(blob);
+        try { localStorage.removeItem('phonecam.fxphoto'); } catch (e) {}
+      } catch (e) {}
     } catch (e) { photo = null; }
-  }
-
-  function blobToDataUrl(blob) {
-    return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
   }
 
   async function restorePhoto() {
     try {
+      const saved = await loadPhotoBlob();
+      if (saved) { photo = await createImageBitmap(saved); return; }
+    } catch (e) {}
+    // 이전 버전에서 localStorage에 저장한 배경 사진이 있으면 불러와 IndexedDB로 옮긴다
+    try {
       const d = localStorage.getItem('phonecam.fxphoto');
-      if (d) photo = await createImageBitmap(await (await fetch(d)).blob());
+      if (d) {
+        const blob = await (await fetch(d)).blob();
+        photo = await createImageBitmap(blob);
+        try { await savePhotoBlob(blob); localStorage.removeItem('phonecam.fxphoto'); } catch (e) {}
+      }
     } catch (e) {}
   }
 
