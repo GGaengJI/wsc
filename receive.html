@@ -152,25 +152,40 @@
   }
 
   function watchCall(call) {
+    if (call !== current) return;
     const pc = call.peerConnection;
-    if (!pc) return;
-    pc.addEventListener('connectionstatechange', () => {
+    if (!pc) {
+      current = null;
+      try { call.close(); } catch (e) {}
+      goWaiting('같은 와이파이가 아닌 곳에서 온 연결이라 막았습니다. 다시 기다리는 중');
+      return;
+    }
+    let pathChecked = false;
+    function checkState() {
       if (call !== current) return;
       const s = pc.connectionState;
       if (s === 'connected') {
+        if (pathChecked) return;
+        pathChecked = true;
         setStatus('연결됨', 'ok');
         // 같은 와이파이(집 안 경로)로 연결됐는지 확인. 아니면 끊는다.
-        PHONECAM.connectionPath(pc).then((path) => {
-          window.__phonecamPath = path;
-          if (call === current && !path.local) {
-            current = null;
-            try { call.close(); } catch (e) {}
-            goWaiting('같은 와이파이가 아닌 곳에서 온 연결이라 막았습니다. 다시 기다리는 중');
-          }
-        });
+        PHONECAM.connectionPath(pc)
+          .catch(() => ({ known: false, local: false }))
+          .then((path) => {
+            window.__phonecamPath = path;
+            if (call === current && (!path || !path.known || !path.local)) {
+              current = null;
+              try { call.close(); } catch (e) {}
+              goWaiting('같은 와이파이가 아닌 곳에서 온 연결이라 막았습니다. 다시 기다리는 중');
+            }
+          });
+      } else {
+        pathChecked = false;
+        if (s === 'failed' || s === 'closed') { current = null; goWaiting('연결이 끊겼습니다. 다시 기다리는 중'); }
       }
-      if (s === 'failed' || s === 'closed') { current = null; goWaiting('연결이 끊겼습니다. 다시 기다리는 중'); }
-    });
+    }
+    pc.addEventListener('connectionstatechange', checkState);
+    checkState();
   }
 
   // 코드를 아는 아이폰만 통과시킨다: 서로 무작위 숫자를 주고받고 코드로 만든 키로 서명해 확인
@@ -256,7 +271,8 @@
       call.on('close', () => { if (call === current) { current = null; goWaiting('연결이 끊겼습니다. 다시 기다리는 중'); } });
       call.on('error', () => { if (call === current) { current = null; goWaiting('연결 오류. 다시 기다리는 중'); } });
       // peerConnection은 answer 직후 만들어진다
-      setTimeout(() => watchCall(call), 0);
+      if (call.peerConnection) watchCall(call);
+      else setTimeout(() => watchCall(call), 0);
     });
 
     peer.on('disconnected', () => {
