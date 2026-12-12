@@ -68,10 +68,10 @@ const PHONECAM = (() => {
     return opts;
   }
 
-  // 집 안(사설) 주소인지. mDNS(.local)와 사설 IP 대역만 허용하고, 빈 주소 등 확인 불가 값은 차단한다.
+  // 집 안(사설) 주소인지. mDNS(.local), IPv4-mapped IPv6(::ffff:), 사설 IP 대역만 허용한다.
   function isPrivateAddress(addr) {
     if (!addr) return false;
-    const a = String(addr).toLowerCase().replace(/^\[|\]$/g, '');
+    const a = String(addr).toLowerCase().replace(/^\[|\]$/g, '').split('%')[0].replace(/^::ffff:/, '');
     if (a.endsWith('.local')) return true;
     const v4 = a.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
     if (v4) {
@@ -80,6 +80,25 @@ const PHONECAM = (() => {
     }
     if (a.includes(':')) return a === '::1' || a.startsWith('fe80') || a.startsWith('fc') || a.startsWith('fd');
     return false;
+  }
+
+  // 같은 공유기(통신사 IPv6 /64 프리픽스 동일)인지 확인
+  function sameIpv6Subnet(a1, a2) {
+    if (!a1 || !a2) return false;
+    const n1 = String(a1).toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+    const n2 = String(a2).toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+    if (!n1.includes(':') || !n2.includes(':') || n1.startsWith('::ffff:') || n2.startsWith('::ffff:')) return false;
+    const p1 = n1.split(':'), p2 = n2.split(':');
+    return p1.length >= 4 && p2.length >= 4 && p1[0] === p2[0] && p1[1] === p2[1] && p1[2] === p2[2] && p1[3] === p2[3];
+  }
+
+  function addrKind(addr) {
+    if (!addr) return 'none';
+    const a = String(addr).toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+    if (a.endsWith('.local')) return 'mdns';
+    if (a.startsWith('::ffff:')) return isPrivateAddress(a) ? 'v4m-priv' : 'v4m-pub';
+    if (a.includes(':')) return isPrivateAddress(a) ? 'v6-priv' : 'v6-glob';
+    return isPrivateAddress(a) ? 'v4-priv' : 'v4-pub';
   }
 
   // 실제로 연결된 경로를 확인한다: 바깥 경유(srflx·relay)이거나 공인 주소면 집 안 연결이 아니다.
@@ -103,16 +122,27 @@ const PHONECAM = (() => {
     if (!pair) return { known: false, local: false };
     const lc = stats.get(pair.localCandidateId) || {};
     const rc = stats.get(pair.remoteCandidateId) || {};
-    // 외부 경유(srflx·relay)는 항상 차단. 주소가 있으면 사설/mDNS만 허용하고,
+    const lAddr = lc.address || lc.ip;
+    const rAddr = rc.address || rc.ip;
+    const sameV6 = sameIpv6Subnet(lAddr, rAddr);
+    // 외부 경유(srflx·relay)는 항상 차단. 주소가 있으면 사설/mDNS 또는 같은 LAN IPv6 /64만 허용하고,
     // iOS Safari처럼 주소를 비워 보내는 브라우저는 로컬 직접 후보(host·prflx)일 때만 허용한다.
     const bad = (c) => {
       const t = c.candidateType;
       if (t === 'srflx' || t === 'relay') return true;
       const addr = c.address || c.ip;
-      if (addr) return !isPrivateAddress(addr);
+      if (addr) return !isPrivateAddress(addr) && !sameV6;
       return t !== 'host' && t !== 'prflx';
     };
-    return { known: true, local: !bad(lc) && !bad(rc), localType: lc.candidateType, remoteType: rc.candidateType, rtt: pair.currentRoundTripTime };
+    return {
+      known: true,
+      local: !bad(lc) && !bad(rc),
+      localType: lc.candidateType,
+      remoteType: rc.candidateType,
+      localKind: addrKind(lAddr),
+      remoteKind: addrKind(rAddr),
+      rtt: pair.currentRoundTripTime
+    };
   }
 
   // 테스트용 서버 설정(srv)을 다른 페이지 주소에도 그대로 붙인다.
