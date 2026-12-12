@@ -99,17 +99,18 @@ const PHONECAM = (() => {
       if (r.type === 'transport' && r.selectedCandidatePairId) pair = stats.get(r.selectedCandidatePairId);
     });
     if (!pair) stats.forEach((r) => { if (r.type === 'candidate-pair' && (r.selected || r.nominated) && r.state === 'succeeded') pair = pair || r; });
+    if (!pair) stats.forEach((r) => { if (r.type === 'candidate-pair' && r.state === 'succeeded') pair = pair || r; });
     if (!pair) return { known: false, local: false };
     const lc = stats.get(pair.localCandidateId) || {};
     const rc = stats.get(pair.remoteCandidateId) || {};
     // 외부 경유(srflx·relay)는 항상 차단. 주소가 있으면 사설/mDNS만 허용하고,
-    // iOS Safari처럼 주소를 비워 보내는 브라우저는 로컬 직접 후보(host)일 때만 허용한다.
+    // iOS Safari처럼 주소를 비워 보내는 브라우저는 로컬 직접 후보(host·prflx)일 때만 허용한다.
     const bad = (c) => {
       const t = c.candidateType;
       if (t === 'srflx' || t === 'relay') return true;
       const addr = c.address || c.ip;
       if (addr) return !isPrivateAddress(addr);
-      return t !== 'host';
+      return t !== 'host' && t !== 'prflx';
     };
     return { known: true, local: !bad(lc) && !bad(rc), localType: lc.candidateType, remoteType: rc.candidateType, rtt: pair.currentRoundTripTime };
   }

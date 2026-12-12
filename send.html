@@ -315,8 +315,8 @@
         PHONECAM.connectionPath(pc).then((path) => {
           window.__phonecamPath = path;
           if (call !== c) return;
-          if (!path.local) {
-            setStatus('PC와 같은 와이파이가 아니라서 보내지 않았습니다. 와이파이를 확인하세요.', 'bad');
+          if (path && path.known && !path.local) {
+            setStatus('PC와 같은 와이파이가 아니라서 보내지 않았습니다. (' + (path.localType || '?') + '/' + (path.remoteType || '?') + ')', 'bad');
             hangup();
             scheduleRetry(10000);
             return;
